@@ -141,7 +141,7 @@ export default function Auth() {
               className="w-full bg-[#0e1b15] dark:bg-primary py-4 rounded-xl flex items-center justify-center group transition-transform active:scale-[0.98] disabled:opacity-50"
             >
               <span className="text-primary dark:text-[#0e1b15] text-lg font-bold">
-                {loading ? "Please wait..." : (isLogin ? "Log In" : "Create Virtual Number")}
+                {loading ? "Please wait..." : (isLogin ? "Log In" : "Create Account")}
               </span>
             </button>
             

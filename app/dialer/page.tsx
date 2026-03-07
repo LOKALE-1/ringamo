@@ -27,6 +27,7 @@ export default function Dialer() {
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   // Formatting call timer
   const formatTime = (seconds: number) => {
@@ -134,6 +135,55 @@ export default function Dialer() {
 
   const handleBackspace = () => {
     setPhoneNumber(prev => prev.slice(0, -1));
+  };
+
+  const handleContacts = async () => {
+    if ('contacts' in navigator && 'ContactsManager' in window) {
+      try {
+        const props = ['name', 'tel'];
+        const opts = { multiple: false };
+        const contacts = await (navigator as any).contacts.select(props, opts);
+        if (contacts.length > 0 && contacts[0].tel && contacts[0].tel.length > 0) {
+          // clean up spaces and dashes
+          let selectedNumber = contacts[0].tel[0].replace(/[\s-()]/g, '');
+          setPhoneNumber(selectedNumber);
+        }
+      } catch (ex) {
+        console.error("Contacts picker error:", ex);
+      }
+    } else {
+      alert("Contact picking is only supported on some mobile browsers (like Chrome for Android).");
+    }
+  };
+
+  const handlePointerDown = (key: string) => {
+    if (key === "0") {
+      longPressTimerRef.current = setTimeout(() => {
+        playDTMF("0");
+        setPhoneNumber(prev => prev + "+");
+        longPressTimerRef.current = null;
+      }, 500); // 500ms long press
+    }
+  };
+
+  const handlePointerUp = (key: string) => {
+    // If it's "0" and the timer hasn't fired yet, it's a short press
+    if (key === "0") {
+      if (longPressTimerRef.current) {
+        clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+        handleKeyPress(key);
+      }
+    } else {
+      handleKeyPress(key);
+    }
+  };
+
+  const handlePointerLeave = (key: string) => {
+    if (key === "0" && longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
   };
 
   const handleCall = async () => {
@@ -284,10 +334,14 @@ export default function Dialer() {
           {["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"].map(key => (
             <button 
               key={key} 
-              onClick={() => handleKeyPress(key)}
-              className="flex aspect-square items-center justify-center rounded-full bg-white/60 dark:bg-white/5 border border-gray-100 dark:border-white/5 shadow-sm active:bg-gray-200 dark:active:bg-white/10 active:scale-95 transition-all text-3xl font-light tabular-nums focus:outline-none"
+              onPointerDown={() => handlePointerDown(key)}
+              onPointerUp={() => handlePointerUp(key)}
+              onPointerLeave={() => handlePointerLeave(key)}
+              onContextMenu={(e) => { if (key === "0") e.preventDefault(); }}
+              className="flex flex-col aspect-square items-center justify-center rounded-full bg-white/60 dark:bg-white/5 border border-gray-100 dark:border-white/5 shadow-sm active:bg-gray-200 dark:active:bg-white/10 active:scale-95 transition-all text-3xl font-light tabular-nums focus:outline-none"
             >
-              {key}
+              <span>{key}</span>
+              {key === "0" && <span className="text-[10px] text-gray-400 mt-1 leading-none font-medium text-center">+(hold)</span>}
             </button>
           ))}
         </div>
@@ -295,7 +349,15 @@ export default function Dialer() {
 
       {/* Action Button Row */}
       <div className="flex items-center justify-center pb-10 px-10 relative z-20">
-        <div className="w-1/3 flex justify-center"></div>
+        <div className="w-1/3 flex justify-center">
+          <button 
+            onClick={handleContacts} 
+            className="text-primary hover:text-green-600 dark:hover:text-[#1fce7d] active:scale-90 transition-all focus:outline-none h-16 w-16 rounded-full flex flex-col items-center justify-center gap-1"
+          >
+            <span className="material-symbols-outlined text-3xl">contacts</span>
+            <span className="text-[10px] font-medium leading-none">Contacts</span>
+          </button>
+        </div>
         <div className="w-1/3 flex justify-center">
           <button 
             onClick={handleCall}
