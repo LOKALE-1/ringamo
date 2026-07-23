@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Device } from "@twilio/voice-sdk";
 import { auth } from "../../lib/firebase";
+import { normalizeDialed } from "../../lib/phone";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 
 // DTMF Frequencies (Row, Column)
@@ -189,9 +190,18 @@ export default function Dialer() {
   const handleCall = async () => {
     if (!device || !phoneNumber) return;
 
+    // Accept SA numbers dialled without a country code (e.g. 0821234567),
+    // same behaviour as the Android app.
+    const dest = normalizeDialed(phoneNumber);
+    if (!dest) {
+      setStatus("Invalid number");
+      return;
+    }
+    setPhoneNumber(dest);
+
     try {
       setStatus("Calling...");
-      const params = { To: phoneNumber };
+      const params = { To: dest };
       const outCall = await device.connect({ params });
       
       outCall.on("accept", () => {
