@@ -20,9 +20,11 @@ export async function POST(request: Request) {
         : undefined;
 
     const client = twilioClient();
+    // Mobile number type — matches the approved regulatory bundle's
+    // "Mobile Business" scope. Local numbers require a separate bundle.
     const numbers = await client
       .availablePhoneNumbers(country)
-      .local.list({
+      .mobile.list({
         areaCode,
         contains,
         voiceEnabled: true,
