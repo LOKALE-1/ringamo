@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { twilioClient, findNumberByIdentity } from '@/lib/twilio';
 
 // POST /api/numbers/claim
-// Body: { identity: string, phoneNumber: string, country?: string }
+// Body: { identity: string, phoneNumber: string, country?: string,
+//         numberType?: "mobile"|"local" }
 // Returns: { phoneNumber, sid, reused? }
 //
 // Purchases the chosen number, tags it with the owner (friendlyName = uid),
@@ -13,6 +14,7 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => ({}));
     const identity = body.identity as string | undefined;
     const phoneNumber = body.phoneNumber as string | undefined;
+    const numberType = body.numberType === 'local' ? 'local' : 'mobile';
 
     if (!identity || !phoneNumber) {
       return NextResponse.json(
@@ -37,10 +39,19 @@ export async function POST(request: Request) {
     const origin = process.env.PUBLIC_BASE_URL || new URL(request.url).origin;
     const voiceUrl = `${origin}/api/voice/inbound?owner=${encodeURIComponent(identity)}`;
 
-    // Regulated countries (e.g. ZA) require an approved bundle + address.
-    // Once approval lands, set these in the Vercel env and ZA purchases work.
-    const bundleSid = process.env.TWILIO_BUNDLE_SID || undefined;
-    const addressSid = process.env.TWILIO_ADDRESS_SID || undefined;
+    // Regulated countries (e.g. ZA) require an approved bundle + address, and
+    // "mobile" vs "local" are separate Twilio regulation types — each needs
+    // its OWN bundle. Once the Local bundle is approved, set
+    // TWILIO_BUNDLE_SID_LOCAL / TWILIO_ADDRESS_SID_LOCAL in the Vercel env
+    // and local (087/088-range) purchases will work the same way mobile does.
+    const bundleSid =
+      (numberType === 'local'
+        ? process.env.TWILIO_BUNDLE_SID_LOCAL
+        : process.env.TWILIO_BUNDLE_SID) || undefined;
+    const addressSid =
+      (numberType === 'local'
+        ? process.env.TWILIO_ADDRESS_SID_LOCAL
+        : process.env.TWILIO_ADDRESS_SID) || undefined;
 
     const purchased = await client.incomingPhoneNumbers.create({
       phoneNumber,
