@@ -97,6 +97,14 @@ export async function createDidLogicSipAccount(label: string, callerId: string) 
   return { username, password };
 }
 
+/** All numbers this DIDLogic account currently owns (digits only). */
+export async function listDidLogicPurchases(): Promise<
+  { number: string; area: string; country: string }[]
+> {
+  const data = await didlogicFetch('/api/v1/purchases');
+  return (data?.purchases ?? []) as { number: string; area: string; country: string }[];
+}
+
 /** Point a purchased DIDLogic number at a Twilio SIP Domain (`user@domain`). */
 export async function setDidLogicDestination(number: string, sipUser: string, sipDomain: string) {
   const form = new FormData();

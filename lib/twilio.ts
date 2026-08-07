@@ -55,6 +55,16 @@ export function didLogicNumberFromDomain(domainName: string): string | null {
   return m ? m[1] : null;
 }
 
+/** Every DIDLogic number that already has a Twilio bridge (i.e. is in use). */
+export async function listBridgedDidLogicNumbers(): Promise<Set<string>> {
+  const client = twilioAdminClient();
+  const domains = await client.sip.domains.list({ limit: 200 });
+  const numbers = domains
+    .map((d) => didLogicNumberFromDomain(d.domainName))
+    .filter((n): n is string => !!n);
+  return new Set(numbers);
+}
+
 function didLogicVoiceUrl(
   origin: string,
   identity: string,

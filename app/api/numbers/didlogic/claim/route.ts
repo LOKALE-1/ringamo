@@ -3,6 +3,7 @@ import {
   purchaseDidLogicNumber,
   setDidLogicDestination,
   createDidLogicSipAccount,
+  listDidLogicPurchases,
 } from '@/lib/didlogic';
 import {
   createDidLogicBridgeDomain,
@@ -69,25 +70,27 @@ export async function POST(request: Request) {
 
     const didNumber = phoneNumber.replace(/\D/g, ''); // DIDLogic wants digits only
 
-    // 1) Buy it from DIDLogic.
-    const purchased = await purchaseDidLogicNumber(didNumber);
+    // 1) Buy it from DIDLogic — unless we already own it (e.g. it's spare
+    //    inventory from an earlier purchase, offered via
+    //    /api/numbers/didlogic/spare instead of buying a fresh number).
+    const owned = await listDidLogicPurchases();
+    if (!owned.some((p) => p.number === didNumber)) {
+      await purchaseDidLogicNumber(didNumber);
+    }
 
     // 2) Create this user's dedicated Twilio SIP Domain — the checkpoint a
     //    retry resumes from if anything below fails.
-    const domain = await createDidLogicBridgeDomain(identity, purchased.number, origin);
+    const domain = await createDidLogicBridgeDomain(identity, didNumber, origin);
 
     // 3) Create this number's own DIDLogic SIP account, with it baked in as
     //    the static outbound caller ID, and attach it to the domain.
-    const sipCreds = await createDidLogicSipAccount(
-      `ringamo-${purchased.number}`,
-      purchased.number
-    );
+    const sipCreds = await createDidLogicSipAccount(`ringamo-${didNumber}`, didNumber);
     await attachDidLogicSipCreds(domain.sid, identity, origin, sipCreds);
 
     // 4) Tell DIDLogic to forward calls for this number into that domain.
-    await setDidLogicDestination(purchased.number, '1', domain.domainName);
+    await setDidLogicDestination(didNumber, '1', domain.domainName);
 
-    return NextResponse.json({ phoneNumber: `+${purchased.number}` });
+    return NextResponse.json({ phoneNumber: `+${didNumber}` });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     console.error('[/api/numbers/didlogic/claim] Error:', message);
