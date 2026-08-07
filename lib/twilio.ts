@@ -28,3 +28,65 @@ export async function findNumberByIdentity(identity: string) {
   });
   return list[0] || null;
 }
+
+/**
+ * Admin-level Twilio client (Account SID + Auth Token) — SIP Domain / IP
+ * Access Control List management needs broader permissions than the API Key
+ * used elsewhere for minting Voice access tokens.
+ */
+export function twilioAdminClient() {
+  return twilio(process.env.TWILIO_ACCOUNT_SID!, process.env.TWILIO_AUTH_TOKEN!);
+}
+
+/**
+ * DIDLogic numbers aren't Twilio IncomingPhoneNumbers (no friendlyName to tag),
+ * so each one gets its OWN dedicated Twilio SIP Domain instead — the domain's
+ * FriendlyName holds the owner uid, doubling as our idempotency check.
+ */
+export async function findDidLogicDomainByIdentity(identity: string) {
+  const client = twilioAdminClient();
+  const domains = await client.sip.domains.list({ limit: 200 });
+  return domains.find((d) => d.friendlyName === identity) || null;
+}
+
+/** Recovers the DIDLogic number embedded in a bridge domain's name, if any. */
+export function didLogicNumberFromDomain(domainName: string): string | null {
+  const m = domainName.match(/^ringamo-did-(\d+)\.sip\.twilio\.com$/);
+  return m ? m[1] : null;
+}
+
+/**
+ * Creates a new SIP Domain that bridges one DIDLogic number into Twilio:
+ * Voice Authentication → our shared DIDLogic-gateways IP ACL, Voice URL →
+ * our inbound webhook carrying the owner identity. The DIDLogic number
+ * (digits only) is embedded in the domain name itself — DIDLogic numbers are
+ * globally unique, so this doubles as our Twilio-domain uniqueness guarantee
+ * and lets us recover "which number does this bridge carry" without a DB.
+ *
+ * Architecture proven end-to-end with a real test call — see the inbound
+ * webhook (/api/voice/inbound) for the routing side.
+ */
+export async function createDidLogicBridgeDomain(
+  identity: string,
+  didLogicNumber: string,
+  origin: string
+) {
+  const client = twilioAdminClient();
+  const aclSid = process.env.TWILIO_DIDLOGIC_ACL_SID;
+  if (!aclSid) throw new Error('TWILIO_DIDLOGIC_ACL_SID is not configured');
+
+  const domainName = `ringamo-did-${didLogicNumber}.sip.twilio.com`;
+
+  const domain = await client.sip.domains.create({
+    domainName,
+    friendlyName: identity,
+    voiceUrl: `${origin}/api/voice/inbound?owner=${encodeURIComponent(identity)}`,
+    voiceMethod: 'POST',
+  });
+
+  await client.sip
+    .domains(domain.sid)
+    .ipAccessControlListMappings.create({ ipAccessControlListSid: aclSid });
+
+  return domain;
+}
