@@ -55,6 +55,19 @@ export function didLogicNumberFromDomain(domainName: string): string | null {
   return m ? m[1] : null;
 }
 
+function didLogicVoiceUrl(
+  origin: string,
+  identity: string,
+  sipCreds?: { username: string; password: string }
+) {
+  const params = new URLSearchParams({ owner: identity });
+  if (sipCreds) {
+    params.set('sipUser', sipCreds.username);
+    params.set('sipPass', sipCreds.password);
+  }
+  return `${origin}/api/voice/inbound?${params.toString()}`;
+}
+
 /**
  * Creates a new SIP Domain that bridges one DIDLogic number into Twilio:
  * Voice Authentication → our shared DIDLogic-gateways IP ACL, Voice URL →
@@ -63,12 +76,10 @@ export function didLogicNumberFromDomain(domainName: string): string | null {
  * globally unique, so this doubles as our Twilio-domain uniqueness guarantee
  * and lets us recover "which number does this bridge carry" without a DB.
  *
- * [sipCreds] are this number's dedicated DIDLogic SIP account credentials
- * (see createDidLogicSipAccount) — stashed in the voice URL's query string,
- * the same no-DB trick used for `owner`, so the outbound route can look them
- * up per-user later via [didLogicSipCredsFromDomain]. Optional for backward
- * compatibility with bridges created before per-user outbound trunking
- * existed; those fall back to the shared trunk env vars.
+ * Created without SIP credentials — this is the claim flow's checkpoint. If
+ * the outbound SIP account step fails afterward (see attachDidLogicSipCreds),
+ * a retry finds this domain via findDidLogicDomainByIdentity and resumes
+ * instead of purchasing a second number for the same user.
  *
  * Architecture proven end-to-end with a real test call — see the inbound
  * webhook (/api/voice/inbound) for the routing side.
@@ -76,8 +87,7 @@ export function didLogicNumberFromDomain(domainName: string): string | null {
 export async function createDidLogicBridgeDomain(
   identity: string,
   didLogicNumber: string,
-  origin: string,
-  sipCreds?: { username: string; password: string }
+  origin: string
 ) {
   const client = twilioAdminClient();
   const aclSid = process.env.TWILIO_DIDLOGIC_ACL_SID;
@@ -85,16 +95,10 @@ export async function createDidLogicBridgeDomain(
 
   const domainName = `ringamo-did-${didLogicNumber}.sip.twilio.com`;
 
-  const voiceUrlParams = new URLSearchParams({ owner: identity });
-  if (sipCreds) {
-    voiceUrlParams.set('sipUser', sipCreds.username);
-    voiceUrlParams.set('sipPass', sipCreds.password);
-  }
-
   const domain = await client.sip.domains.create({
     domainName,
     friendlyName: identity,
-    voiceUrl: `${origin}/api/voice/inbound?${voiceUrlParams.toString()}`,
+    voiceUrl: didLogicVoiceUrl(origin, identity),
     voiceMethod: 'POST',
   });
 
@@ -106,10 +110,28 @@ export async function createDidLogicBridgeDomain(
 }
 
 /**
+ * Attaches this number's dedicated DIDLogic SIP account credentials (see
+ * createDidLogicSipAccount) to an already-created bridge domain, so the
+ * outbound route can look them up later via [didLogicSipCredsFromDomain].
+ */
+export async function attachDidLogicSipCreds(
+  domainSid: string,
+  identity: string,
+  origin: string,
+  sipCreds: { username: string; password: string }
+) {
+  const client = twilioAdminClient();
+  await client.sip
+    .domains(domainSid)
+    .update({ voiceUrl: didLogicVoiceUrl(origin, identity, sipCreds) });
+}
+
+/**
  * Recovers a bridge domain's dedicated DIDLogic SIP credentials from its
- * voice URL, if it has any (see createDidLogicBridgeDomain). Returns null for
- * bridges created before per-user outbound trunking existed — callers should
- * fall back to the shared trunk env vars in that case.
+ * voice URL, if it has any (see attachDidLogicSipCreds). Returns null for
+ * bridges created before per-user outbound trunking existed, or where that
+ * step hasn't completed yet — callers should fall back to the shared trunk
+ * env vars in the former case, or resume the claim in the latter.
  */
 export function didLogicSipCredsFromDomain(voiceUrl: string) {
   try {
