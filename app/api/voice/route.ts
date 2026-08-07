@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import twilio from 'twilio';
-import { findNumberByIdentity } from '@/lib/twilio';
+import {
+  findNumberByIdentity,
+  findDidLogicDomainByIdentity,
+  didLogicNumberFromDomain,
+} from '@/lib/twilio';
 
 // Twilio calls this route when an outbound call is initiated from the client
 export async function POST(request: Request) {
@@ -16,13 +20,26 @@ export async function POST(request: Request) {
     // call sees their RingaMo number (not the shared one). Falls back to the
     // shared TWILIO_PHONE_NUMBER if we can't resolve the user's number.
     let callerId = process.env.TWILIO_PHONE_NUMBER!;
+    let didLogicNumber: string | null = null;
     const identity = From.startsWith('client:') ? From.replace('client:', '') : '';
     if (identity) {
       const owned = await findNumberByIdentity(identity);
-      if (owned?.phoneNumber) callerId = owned.phoneNumber;
+      if (owned?.phoneNumber) {
+        callerId = owned.phoneNumber;
+      } else {
+        // Not a Twilio-native number — check the DIDLogic-bridged (landline) path.
+        const domain = await findDidLogicDomainByIdentity(identity);
+        const num = domain ? didLogicNumberFromDomain(domain.domainName) : null;
+        if (num) {
+          didLogicNumber = num;
+          callerId = `+${num}`;
+        }
+      }
     }
 
-    console.log(`[/api/voice] Outbound call → To: ${To}, callerId: ${callerId}`);
+    console.log(
+      `[/api/voice] Outbound call → To: ${To}, callerId: ${callerId}, viaDidLogic: ${!!didLogicNumber}`
+    );
 
     const twiml = new twilio.twiml.VoiceResponse();
 
@@ -31,6 +48,17 @@ export async function POST(request: Request) {
       // If the "To" is a client identity (not a phone number), use <Client>
       if (To.startsWith('client:')) {
         dial.client(To.replace('client:', ''));
+      } else if (didLogicNumber) {
+        // Landline (DIDLogic) numbers aren't Twilio-owned or Twilio-verified, so
+        // Twilio would reject them as an invalid caller ID on a normal PSTN dial.
+        // Instead we route the call out through DIDLogic's own SIP gateway —
+        // DIDLogic originates it on their network, where the DID is real, so the
+        // correct caller ID reaches the recipient natively.
+        const gateway = process.env.DIDLOGIC_SIP_GATEWAY!;
+        const sipUser = process.env.DIDLOGIC_SIP_USERNAME!;
+        const sipPass = process.env.DIDLOGIC_SIP_PASSWORD!;
+        const target = To.replace(/\D/g, '');
+        dial.sip({ username: sipUser, password: sipPass }, `sip:${target}@${gateway}`);
       } else {
         // Otherwise it's a real phone number → dial PSTN
         dial.number(To);
