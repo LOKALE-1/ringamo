@@ -4,6 +4,8 @@
 // dedicated SIP Domain so the app never talks to DIDLogic directly — see
 // claimDidLogicNumber() in this file for the full flow.
 
+import crypto from 'crypto';
+
 const DIDLOGIC_BASE = 'https://app.didlogic.com';
 
 function didlogicToken(): string {
@@ -69,6 +71,30 @@ export async function purchaseDidLogicNumber(number: string) {
     throw new Error(err || 'DIDLogic purchase returned no number');
   }
   return purchased as { id: number; number: string };
+}
+
+/**
+ * Create a dedicated DIDLogic SIP account (trunk) for one landline number,
+ * with that number baked in as its outbound caller ID.
+ *
+ * DIDLogic doesn't honor a per-call caller ID passed dynamically via Twilio's
+ * <Dial callerId> — confirmed with a live test call that showed up as
+ * "Anonymous" on the recipient's end. The caller ID has to be a static
+ * property of the SIP account itself, so a shared trunk can only ever show
+ * one number. Each landline number therefore gets its own SIP account.
+ */
+export async function createDidLogicSipAccount(label: string, callerId: string) {
+  const password = crypto.randomBytes(18).toString('base64url').slice(0, 24);
+  const form = new FormData();
+  form.append('sipaccount[label]', label);
+  form.append('sipaccount[password]', password);
+  form.append('sipaccount[callerid]', callerId);
+  form.append('sipaccount[channels_restrict]', 'true');
+  form.append('sipaccount[max_channels]', '5');
+  const data = await didlogicFetch('/api/v1/sipaccounts', { method: 'POST', body: form });
+  const username = data?.sipaccount?.name as string | undefined;
+  if (!username) throw new Error('DIDLogic SIP account creation returned no username');
+  return { username, password };
 }
 
 /** Point a purchased DIDLogic number at a Twilio SIP Domain (`user@domain`). */

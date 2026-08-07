@@ -4,6 +4,7 @@ import {
   findNumberByIdentity,
   findDidLogicDomainByIdentity,
   didLogicNumberFromDomain,
+  didLogicSipCredsFromDomain,
 } from '@/lib/twilio';
 
 // Twilio calls this route when an outbound call is initiated from the client
@@ -21,6 +22,10 @@ export async function POST(request: Request) {
     // shared TWILIO_PHONE_NUMBER if we can't resolve the user's number.
     let callerId = process.env.TWILIO_PHONE_NUMBER!;
     let didLogicNumber: string | null = null;
+    // This number's own DIDLogic SIP account (per-user, set at claim time).
+    // Falls back to the shared trunk env vars for bridges created before
+    // per-user outbound trunking existed.
+    let didLogicSipCreds: { username: string; password: string } | null = null;
     const identity = From.startsWith('client:') ? From.replace('client:', '') : '';
     if (identity) {
       const owned = await findNumberByIdentity(identity);
@@ -33,6 +38,7 @@ export async function POST(request: Request) {
         if (num) {
           didLogicNumber = num;
           callerId = `+${num}`;
+          didLogicSipCreds = domain ? didLogicSipCredsFromDomain(domain.voiceUrl) : null;
         }
       }
     }
@@ -55,8 +61,8 @@ export async function POST(request: Request) {
         // DIDLogic originates it on their network, where the DID is real, so the
         // correct caller ID reaches the recipient natively.
         const gateway = process.env.DIDLOGIC_SIP_GATEWAY!;
-        const sipUser = process.env.DIDLOGIC_SIP_USERNAME!;
-        const sipPass = process.env.DIDLOGIC_SIP_PASSWORD!;
+        const sipUser = didLogicSipCreds?.username || process.env.DIDLOGIC_SIP_USERNAME!;
+        const sipPass = didLogicSipCreds?.password || process.env.DIDLOGIC_SIP_PASSWORD!;
         const target = To.replace(/\D/g, '');
         dial.sip({ username: sipUser, password: sipPass }, `sip:${target}@${gateway}`);
       } else {

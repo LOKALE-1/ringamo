@@ -63,13 +63,21 @@ export function didLogicNumberFromDomain(domainName: string): string | null {
  * globally unique, so this doubles as our Twilio-domain uniqueness guarantee
  * and lets us recover "which number does this bridge carry" without a DB.
  *
+ * [sipCreds] are this number's dedicated DIDLogic SIP account credentials
+ * (see createDidLogicSipAccount) — stashed in the voice URL's query string,
+ * the same no-DB trick used for `owner`, so the outbound route can look them
+ * up per-user later via [didLogicSipCredsFromDomain]. Optional for backward
+ * compatibility with bridges created before per-user outbound trunking
+ * existed; those fall back to the shared trunk env vars.
+ *
  * Architecture proven end-to-end with a real test call — see the inbound
  * webhook (/api/voice/inbound) for the routing side.
  */
 export async function createDidLogicBridgeDomain(
   identity: string,
   didLogicNumber: string,
-  origin: string
+  origin: string,
+  sipCreds?: { username: string; password: string }
 ) {
   const client = twilioAdminClient();
   const aclSid = process.env.TWILIO_DIDLOGIC_ACL_SID;
@@ -77,10 +85,16 @@ export async function createDidLogicBridgeDomain(
 
   const domainName = `ringamo-did-${didLogicNumber}.sip.twilio.com`;
 
+  const voiceUrlParams = new URLSearchParams({ owner: identity });
+  if (sipCreds) {
+    voiceUrlParams.set('sipUser', sipCreds.username);
+    voiceUrlParams.set('sipPass', sipCreds.password);
+  }
+
   const domain = await client.sip.domains.create({
     domainName,
     friendlyName: identity,
-    voiceUrl: `${origin}/api/voice/inbound?owner=${encodeURIComponent(identity)}`,
+    voiceUrl: `${origin}/api/voice/inbound?${voiceUrlParams.toString()}`,
     voiceMethod: 'POST',
   });
 
@@ -89,4 +103,21 @@ export async function createDidLogicBridgeDomain(
     .ipAccessControlListMappings.create({ ipAccessControlListSid: aclSid });
 
   return domain;
+}
+
+/**
+ * Recovers a bridge domain's dedicated DIDLogic SIP credentials from its
+ * voice URL, if it has any (see createDidLogicBridgeDomain). Returns null for
+ * bridges created before per-user outbound trunking existed — callers should
+ * fall back to the shared trunk env vars in that case.
+ */
+export function didLogicSipCredsFromDomain(voiceUrl: string) {
+  try {
+    const params = new URL(voiceUrl).searchParams;
+    const username = params.get('sipUser');
+    const password = params.get('sipPass');
+    return username && password ? { username, password } : null;
+  } catch {
+    return null;
+  }
 }
