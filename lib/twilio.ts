@@ -137,6 +137,17 @@ export async function attachDidLogicSipCreds(
 }
 
 /**
+ * Deletes a bridge domain, freeing its DIDLogic number back to unbridged
+ * (e.g. spare-inventory testing left it claimed by a throwaway identity).
+ * Does not touch the DIDLogic-side SIP account or destination — those are
+ * harmless left pointing at a deleted domain until the number is re-claimed.
+ */
+export async function deleteDidLogicBridgeDomain(domainSid: string) {
+  const client = twilioAdminClient();
+  await client.sip.domains(domainSid).remove();
+}
+
+/**
  * Recovers a bridge domain's dedicated DIDLogic SIP credentials from its
  * voice URL, if it has any (see attachDidLogicSipCreds). Returns null for
  * bridges created before per-user outbound trunking existed, or where that
